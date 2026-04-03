@@ -1,0 +1,50 @@
+services:
+  sql-principal:
+    image: mcr.microsoft.com/mssql/server:2019-latest
+    container_name: sql-principal
+    hostname: sql-principal
+    environment:
+      SA_PASSWORD: ${SA_PASSWORD}
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: ${MSSQL_PID}
+    ports:
+      - "1433:1433"
+      - "5022:5022"
+    volumes:
+      - ./scripts:/scripts
+      - ./backup:/backup
+    networks:
+      - mirroring-net
+    healthcheck:
+      test: ["CMD", "/opt/mssql-tools18/bin/sqlcmd", "-S", "localhost", "-U", "sa", "-P", "${SA_PASSWORD}", "-Q", "SELECT 1", "-No"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  sql-mirror:
+    image: mcr.microsoft.com/mssql/server:2019-latest
+    container_name: sql-mirror
+    hostname: sql-mirror
+    environment:
+      SA_PASSWORD: ${SA_PASSWORD}
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: ${MSSQL_PID}
+    ports:
+      - "1434:1433"
+      - "5023:5022"
+    volumes:
+      - ./scripts:/scripts
+      - ./backup:/backup
+    networks:
+      - mirroring-net
+    healthcheck:
+      test: ["CMD", "/opt/mssql-tools18/bin/sqlcmd", "-S", "localhost", "-U", "sa", "-P", "${SA_PASSWORD}", "-Q", "SELECT 1", "-No"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+networks:
+  mirroring-net:
+    driver: bridge
