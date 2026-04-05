@@ -166,9 +166,18 @@ docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd `
 ```
 
 **Validar:** VentasDB debe estar en `RESTORING` en el MIRROR:
+
+**Mac/Linux:**
 ```bash
 docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd \
   -S localhost -U sa -P Admin@123456 -No \
+  -Q "SELECT name, state_desc FROM sys.databases WHERE name = 'VentasDB';"
+```
+
+**Windows (PowerShell):**
+```powershell
+docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd `
+  -S localhost -U sa -P Admin@123456 -No `
   -Q "SELECT name, state_desc FROM sys.databases WHERE name = 'VentasDB';"
 ```
 
@@ -289,9 +298,18 @@ docker exec sql-principal /opt/mssql-tools18/bin/sqlcmd `
 ```
 
 **Validar:** el mirroring debe estar `SYNCHRONIZED`:
+
+**Mac/Linux:**
 ```bash
 docker exec sql-principal /opt/mssql-tools18/bin/sqlcmd \
   -S localhost -U sa -P Admin@123456 -No \
+  -Q "SELECT DB_NAME(database_id) AS BD, mirroring_state_desc AS Estado, mirroring_role_desc AS Rol FROM sys.database_mirroring WHERE mirroring_state IS NOT NULL;"
+```
+
+**Windows (PowerShell):**
+```powershell
+docker exec sql-principal /opt/mssql-tools18/bin/sqlcmd `
+  -S localhost -U sa -P Admin@123456 -No `
   -Q "SELECT DB_NAME(database_id) AS BD, mirroring_state_desc AS Estado, mirroring_role_desc AS Rol FROM sys.database_mirroring WHERE mirroring_state IS NOT NULL;"
 ```
 
@@ -333,9 +351,18 @@ PRINCIPAL escribe → envia log al MIRROR → espera ACK del MIRROR → confirma
 - **Failover:** manual (sin testigo). El MIRROR no asume el rol de PRINCIPAL automaticamente.
 
 Para cambiar a High Safety:
+
+**Mac/Linux:**
 ```bash
 docker exec sql-principal /opt/mssql-tools18/bin/sqlcmd \
   -S localhost -U sa -P Admin@123456 -No \
+  -Q "USE master; ALTER DATABASE VentasDB SET SAFETY FULL;"
+```
+
+**Windows (PowerShell):**
+```powershell
+docker exec sql-principal /opt/mssql-tools18/bin/sqlcmd `
+  -S localhost -U sa -P Admin@123456 -No `
   -Q "USE master; ALTER DATABASE VentasDB SET SAFETY FULL;"
 ```
 
@@ -352,9 +379,18 @@ PRINCIPAL escribe → confirma al cliente → envia log al MIRROR (asincrono)
 - **Failover:** siempre manual. Sin confirmacion sincrona no hay garantia de datos completos en el MIRROR.
 
 Para cambiar a High Performance:
+
+**Mac/Linux:**
 ```bash
 docker exec sql-principal /opt/mssql-tools18/bin/sqlcmd \
   -S localhost -U sa -P Admin@123456 -No \
+  -Q "USE master; ALTER DATABASE VentasDB SET SAFETY OFF;"
+```
+
+**Windows (PowerShell):**
+```powershell
+docker exec sql-principal /opt/mssql-tools18/bin/sqlcmd `
+  -S localhost -U sa -P Admin@123456 -No `
   -Q "USE master; ALTER DATABASE VentasDB SET SAFETY OFF;"
 ```
 
@@ -372,9 +408,18 @@ docker exec sql-principal /opt/mssql-tools18/bin/sqlcmd \
 ---
 
 **Validar estado final:**
+
+**Mac/Linux:**
 ```bash
 docker exec sql-principal /opt/mssql-tools18/bin/sqlcmd \
   -S localhost -U sa -P Admin@123456 -No \
+  -Q "SELECT DB_NAME(database_id) AS BD, mirroring_state_desc AS Estado, mirroring_role_desc AS Rol, mirroring_safety_level_desc AS Modo FROM sys.database_mirroring WHERE mirroring_state IS NOT NULL;"
+```
+
+**Windows (PowerShell):**
+```powershell
+docker exec sql-principal /opt/mssql-tools18/bin/sqlcmd `
+  -S localhost -U sa -P Admin@123456 -No `
   -Q "SELECT DB_NAME(database_id) AS BD, mirroring_state_desc AS Estado, mirroring_role_desc AS Rol, mirroring_safety_level_desc AS Modo FROM sys.database_mirroring WHERE mirroring_state IS NOT NULL;"
 ```
 
@@ -436,19 +481,49 @@ docker exec sql-principal /opt/mssql-tools18/bin/sqlcmd `
 
 > El MIRROR no acepta consultas directas mientras esta en modo espejo. Los datos insertados en el PRINCIPAL se sincronizan en tiempo real al MIRROR y se verifican despues del failover.
 
+> **Si el INSERT se queda colgando:** esto ocurre en modo High Safety (`SAFETY FULL`) porque el PRINCIPAL espera confirmacion del MIRROR antes de completar cada escritura. En entornos Docker con recursos limitados el MIRROR puede volverse lento y causar bloqueos indefinidos. Para resolver esto, cambia a modo High Performance en otra terminal y luego reintenta la insercion:
+>
+> **Mac/Linux:**
+> ```bash
+> docker exec sql-principal /opt/mssql-tools18/bin/sqlcmd \
+>   -S localhost -U sa -P Admin@123456 -No \
+>   -Q "USE master; ALTER DATABASE VentasDB SET SAFETY OFF;"
+> ```
+>
+> **Windows (PowerShell):**
+> ```powershell
+> docker exec sql-principal /opt/mssql-tools18/bin/sqlcmd `
+>   -S localhost -U sa -P Admin@123456 -No `
+>   -Q "USE master; ALTER DATABASE VentasDB SET SAFETY OFF;"
+> ```
+
 ### Prueba 3 — Simular caida del servidor principal
 
 Detener el contenedor PRINCIPAL para simular una falla brusca:
 
+**Mac/Linux:**
 ```bash
+docker stop sql-principal
+```
+
+**Windows (PowerShell):**
+```powershell
 docker stop sql-principal
 ```
 
 Verificar el estado del MIRROR — en modo High Safety sin testigo queda `DISCONNECTED`:
 
+**Mac/Linux:**
 ```bash
 docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd \
   -S localhost -U sa -P Admin@123456 -No \
+  -Q "SELECT DB_NAME(database_id) AS BD, mirroring_state_desc AS Estado, mirroring_role_desc AS Rol FROM sys.database_mirroring WHERE mirroring_state IS NOT NULL;"
+```
+
+**Windows (PowerShell):**
+```powershell
+docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd `
+  -S localhost -U sa -P Admin@123456 -No `
   -Q "SELECT DB_NAME(database_id) AS BD, mirroring_state_desc AS Estado, mirroring_role_desc AS Rol FROM sys.database_mirroring WHERE mirroring_state IS NOT NULL;"
 ```
 
@@ -458,17 +533,33 @@ docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd \
 
 Para acceder a los datos hay que promover el MIRROR manualmente a PRINCIPAL:
 
+**Mac/Linux:**
 ```bash
 docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd \
   -S localhost -U sa -P Admin@123456 -No \
   -Q "USE master; ALTER DATABASE VentasDB SET PARTNER FORCE_SERVICE_ALLOW_DATA_LOSS;"
 ```
 
+**Windows (PowerShell):**
+```powershell
+docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd `
+  -S localhost -U sa -P Admin@123456 -No `
+  -Q "USE master; ALTER DATABASE VentasDB SET PARTNER FORCE_SERVICE_ALLOW_DATA_LOSS;"
+```
+
 Luego verificar que los datos insertados en la Prueba 2 estan disponibles:
 
+**Mac/Linux:**
 ```bash
 docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd \
   -S localhost -U sa -P Admin@123456 \
+  -i /scripts/tests/03_simulate_failover.sql -No
+```
+
+**Windows (PowerShell):**
+```powershell
+docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd `
+  -S localhost -U sa -P Admin@123456 `
   -i /scripts/tests/03_simulate_failover.sql -No
 ```
 
@@ -476,6 +567,7 @@ Resultado esperado: el MIRROR ahora muestra `Rol = PRINCIPAL` y los datos de Cli
 
 ### Reanudar mirroring despues de restaurar el PRINCIPAL
 
+**Mac/Linux:**
 ```bash
 # 1. Volver a levantar el PRINCIPAL
 docker start sql-principal
@@ -486,9 +578,12 @@ docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd \
   -Q "USE master; ALTER DATABASE VentasDB SET PARTNER RESUME;"
 ```
 
+**Windows (PowerShell):**
 ```powershell
-# Windows (PowerShell)
+# 1. Volver a levantar el PRINCIPAL
 docker start sql-principal
+
+# 2. Reanudar el mirroring desde el servidor activo (antes MIRROR, ahora PRINCIPAL)
 docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd `
   -S localhost -U sa -P Admin@123456 -No `
   -Q "USE master; ALTER DATABASE VentasDB SET PARTNER RESUME;"
