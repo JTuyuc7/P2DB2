@@ -590,6 +590,157 @@ docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd `
 ```
 
 ---
+## Recuperacion despues del failover
+
+### Comportamiento de los roles tras un failover forzado
+
+Cuando se ejecuta `FORCE_SERVICE_ALLOW_DATA_LOSS` en el MIRROR para promoverlo a PRINCIPAL, los roles quedan **invertidos permanentemente** hasta que se haga un switchback manual:
+
+```
+ANTES del failover:
+ sql-principal → PRINCIPAL (acepta writes)
+ sql-mirror → MIRROR (replica en segundo plano)
+
+DESPUES de docker stop sql-principal + FORCE_SERVICE_ALLOW_DATA_LOSS:
+ sql-mirror → PRINCIPAL (promovido, acepta writes)
+ sql-principal → MIRROR (cuando vuelve a subir, se reconecta como mirror)
+```
+
+> El contenedor que "fallo" no pierde sus datos al hacer `docker stop` + `docker start`,
+> porque la capa de escritura del contenedor se conserva entre reinicios.
+> Los datos **solo se pierden** con `docker compose down` (que elimina el contenedor).
+
+---
+
+### Escenario A — Reanudar mirroring despues de `docker stop` / `docker start`
+
+Los datos persisten. Solo hay que reconectar el canal de mirroring.
+
+**Paso 1 — Levantar el contenedor que fallo:**
+
+**Mac/Linux:**
+```bash
+docker start sql-principal
+```
+
+**Windows (PowerShell):**
+```powershell
+docker start sql-principal
+```
+
+**Paso 2 — Esperar que SQL Server este listo:**
+
+**Mac/Linux:**
+```bash
+docker exec sql-principal /opt/mssql-tools18/bin/sqlcmd \
+ -S localhost -U sa -P Admin@123456 -No \
+ -Q "SELECT 1"
+```
+
+**Windows (PowerShell):**
+```powershell
+docker exec sql-principal /opt/mssql-tools18/bin/sqlcmd `
+ -S localhost -U sa -P Admin@123456 -No `
+ -Q "SELECT 1"
+```
+
+**Paso 3 — Reanudar el mirroring desde el PRINCIPAL activo** (quien sea que sea PRINCIPAL ahora):
+
+**Mac/Linux:**
+```bash
+# Si sql-mirror es ahora el PRINCIPAL (roles invertidos):
+docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd \
+ -S localhost -U sa -P Admin@123456 -No \
+ -Q "USE master; ALTER DATABASE VentasDB SET PARTNER RESUME;"
+```
+
+**Windows (PowerShell):**
+```powershell
+# Si sql-mirror es ahora el PRINCIPAL (roles invertidos):
+docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd `
+ -S localhost -U sa -P Admin@123456 -No `
+ -Q "USE master; ALTER DATABASE VentasDB SET PARTNER RESUME;"
+```
+
+SQL Server sincroniza automaticamente las transacciones pendientes al servidor que regresa.
+
+**Paso 4 — Validar que el mirroring volvio a `SYNCHRONIZED`:**
+
+**Mac/Linux:**
+```bash
+docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd \
+ -S localhost -U sa -P Admin@123456 -No \
+ -Q "SELECT DB_NAME(database_id) AS BD, mirroring_state_desc, mirroring_role_desc FROM sys.database_mirroring WHERE mirroring_state IS NOT NULL;"
+```
+
+**Windows (PowerShell):**
+```powershell
+docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd `
+ -S localhost -U sa -P Admin@123456 -No `
+ -Q "SELECT DB_NAME(database_id) AS BD, mirroring_state_desc, mirroring_role_desc FROM sys.database_mirroring WHERE mirroring_state IS NOT NULL;"
+```
+
+**Paso 5 (Opcional) — Devolver los roles al estado original** (switchback):
+
+**Mac/Linux:**
+```bash
+# Ejecutar desde el PRINCIPAL actual para hacer failover limpio al original
+docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd \
+ -S localhost -U sa -P Admin@123456 -No \
+ -Q "USE master; ALTER DATABASE VentasDB SET PARTNER FAILOVER;"
+```
+
+**Windows (PowerShell):**
+```powershell
+# Ejecutar desde el PRINCIPAL actual para hacer failover limpio al original
+docker exec sql-mirror /opt/mssql-tools18/bin/sqlcmd `
+ -S localhost -U sa -P Admin@123456 -No `
+ -Q "USE master; ALTER DATABASE VentasDB SET PARTNER FAILOVER;"
+```
+
+Despues de esto: `sql-principal` vuelve a ser PRINCIPAL y `sql-mirror` vuelve a ser MIRROR.
+
+---
+
+### Escenario B — Recuperacion despues de `docker compose down`
+
+Los contenedores se destruyen y los datos **se pierden**. Hay que reconstruir desde cero.
+
+**Mac/Linux:**
+```bash
+# Reset completo
+docker compose down
+docker compose up -d
+
+# Luego repetir los pasos de configuracion manual desde el Paso 2
+```
+
+**Windows (PowerShell):**
+```powershell
+# Reset completo
+docker compose down
+docker compose up -d
+
+# Luego repetir los pasos de configuracion manual desde el Paso 2
+```
+
+---
+
+### Comparacion de persistencia de datos
+
+| Accion | Contenedor destruido | Datos persisten | Que hacer para reanudar |
+|--------|----------------------|-----------------|-------------------------|
+| `docker stop` + `docker start` | No | **Si** | Solo `PARTNER RESUME` |
+| `docker compose down` (sin `-v`) | Si | No | Repetir desde Paso 2 |
+| `docker compose down -v` | Si + volumenes | No | Repetir desde Paso 1 |
+| Servidor real falla y vuelve | No aplica | **Si** | Solo `PARTNER RESUME` |
+
+> **Nota conceptual:** en produccion el comportamiento equivale siempre al Escenario A —
+> los archivos `.mdf` y `.ldf` viven en disco persistente. SQL Server usa el
+> **log de transacciones** para identificar y replicar exactamente las transacciones
+> que le faltan al servidor recuperado, sin necesidad de reinstalar ni reconfigurar.
+
+---
 
 ## Estructura del proyecto
 
